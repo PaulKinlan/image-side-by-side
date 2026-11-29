@@ -1,161 +1,143 @@
-/**
- * A decorator that binds values to their class instance.
- * @example
- * class C {
- *   @bind
- *   foo () {
- *     return this;
- *   }
- * }
- * let f = new C().foo;
- * f() instanceof C;    // true
- */
-export function bind(target: any, propertyKey: string, descriptor: PropertyDescriptor) {
-  return {
-    // the first time the prototype property is accessed for an instance,
-    // define an instance property pointing to the bound function.
-    // This effectively "caches" the bound prototype method as an instance property.
-    get() {
-      const bound = descriptor.value.bind(this);
-      Object.defineProperty(this, propertyKey, {
-        value: bound,
-      });
-      return bound;
-    },
-  };
+import { matchesAccept } from './file-matching';
+
+export interface DecodedImage {
+  bitmap: ImageBitmap | HTMLImageElement;
+  width: number;
+  height: number;
+  close: () => void;
 }
 
-/** Creates a function ref that assigns its value to a given property of an object.
- *  @example
- *  // element is stored as `this.foo` when rendered.
- *  <div ref={linkRef(this, 'foo')} />
+/** Draw a decoded bitmap or image element onto a canvas at full natural resolution. */
+export function drawImageToCanvas(
+  canvas: HTMLCanvasElement,
+  source: CanvasImageSource,
+  width: number,
+  height: number,
+): void {
+  if (canvas.width !== width) canvas.width = width;
+  if (canvas.height !== height) canvas.height = height;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context is not available');
+  ctx.clearRect(0, 0, width, height);
+  ctx.drawImage(source, 0, 0, width, height);
+}
+
+/**
+ * Decode an image `File`/`Blob` into a drawable bitmap, using `<img>` decoding
+ * for SVG images or environments where `createImageBitmap` is unavailable.
  */
-export function linkRef<T>(obj: any, name: string) {
-  const refName = `$$ref_${name}`;
-  let ref = obj[refName];
-  if (!ref) {
-    ref = obj[refName] = (c: T) => {
-      obj[name] = c;
+export async function decodeImageFile(file: File): Promise<DecodedImage> {
+  if (!matchesAccept(file.type, file.name, 'image/*')) {
+    throw new Error(`Unsupported file type${file.type ? ` (${file.type})` : ''}. Please select an image file.`);
+  }
+
+  const isSvg = file.type === 'image/svg+xml' || file.name.toLowerCase().endsWith('.svg');
+
+  if (typeof createImageBitmap === 'function' && !isSvg) {
+    const bitmap = await createImageBitmap(file);
+    return {
+      bitmap,
+      width: bitmap.width,
+      height: bitmap.height,
+      close: () => {
+        if (typeof bitmap.close === 'function') bitmap.close();
+      },
     };
   }
-  return ref;
+
+  return decodeViaHtmlImage(file);
 }
 
-/**
- * Turns a given `ImageBitmap` into `ImageData`.
- */
-export async function bitmapToImageData(bitmap: ImageBitmap): Promise<ImageData> {
-  // Make canvas same size as image
-  // TODO: Move this off-thread if possible with `OffscreenCanvas` or iFrames?
-  const canvas = document.createElement('canvas');
-  canvas.width = bitmap.width;
-  canvas.height = bitmap.height;
-  // Draw image onto canvas
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Could not create canvas context');
+function decodeViaHtmlImage(blob: Blob): Promise<DecodedImage> {
+  if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
+    return Promise.reject(new Error('Image decoding is unavailable in this environment.'));
   }
-  ctx.drawImage(bitmap, 0, 0);
-  return ctx.getImageData(0, 0, bitmap.width, bitmap.height);
+
+  const objectUrl = URL.createObjectURL(blob);
+  const img = new Image();
+
+  return new Promise<DecodedImage>((resolve, reject) => {
+    const cleanup = () => {
+      img.onload = null;
+      img.onerror = null;
+      URL.revokeObjectURL(objectUrl);
+    };
+
+    img.onload = () => {
+      const width = img.naturalWidth || img.width;
+      const height = img.naturalHeight || img.height;
+      cleanup();
+      if (!width || !height) {
+        reject(new Error('Image has zero dimensions.'));
+        return;
+      }
+      resolve({
+        bitmap: img,
+        width,
+        height,
+        close: () => {
+          img.src = '';
+        },
+      });
+    };
+
+    img.onerror = () => {
+      cleanup();
+      reject(new Error('Could not decode image file.'));
+    };
+
+    img.src = objectUrl;
+  });
 }
 
-export async function imageDataToBitmap(data: ImageData): Promise<ImageBitmap> {
-  // Make canvas same size as image
-  // TODO: Move this off-thread if possible with `OffscreenCanvas` or iFrames?
-  const canvas = document.createElement('canvas');
-  canvas.width = data.width;
-  canvas.height = data.height;
-  // Draw image onto canvas
-  const ctx = canvas.getContext('2d');
-  if (!ctx) {
-    throw new Error('Could not create canvas context');
-  }
-  ctx.putImageData(data, 0, 0);
-  return createImageBitmap(canvas);
-}
-
-/** Replace the contents of a canvas with the given bitmap */
-export function drawBitmapToCanvas(canvas: HTMLCanvasElement, bitmap: ImageBitmap) {
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw Error('Canvas not initialized');
-  ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.drawImage(bitmap, 0, 0);
-}
-
-export async function canvasEncode(data: ImageData, type: string, quality?: number) {
-  const canvas = document.createElement('canvas');
-  canvas.width = data.width;
-  canvas.height = data.height;
-  const ctx = canvas.getContext('2d');
-  if (!ctx) throw Error('Canvas not initialized');
-  ctx.putImageData(data, 0, 0);
-
-  const blob = await new Promise<Blob | null>(r => canvas.toBlob(r, type, quality));
-
-  if (!blob) throw Error('Encoding failed');
+/** Encode a canvas to a PNG `Blob`. */
+export async function canvasToPngBlob(canvas: HTMLCanvasElement): Promise<Blob> {
+  const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+  if (!blob) throw new Error('Failed to encode PNG output');
   return blob;
 }
 
-export function canDecodeImage(data: string): Promise<boolean> {
-  return new Promise((resolve) => {
-    const img = document.createElement('img');
-    img.src = data;
-    img.onload = _ => resolve(true);
-    img.onerror = _ => resolve(false);
-  });
-}
-
-export function blobToArrayBuffer(blob: Blob): Promise<ArrayBuffer> {
-  return new Promise((resolve) => {
-    const fileReader = new FileReader();
-    fileReader.addEventListener('load', () => {
-      resolve(fileReader.result);
-    });
-    fileReader.readAsArrayBuffer(blob);
-  });
-}
-
-const magicNumberToMimeType = new Map<RegExp, string>([
-  [/^%PDF-/, 'application/pdf'],
-  [/^GIF87a/, 'image/gif'],
-  [/^GIF89a/, 'image/gif'],
-  [/^\x89PNG\x0D\x0A\x1A\x0A/, 'image/png'],
-  [/^\xFF\xD8\xFF/, 'image/jpeg'],
-  [/^BM/, 'image/bmp'],
-  [/^I I/, 'image/tiff'],
-  [/^II*/, 'image/tiff'],
-  [/^MM\x00*/, 'image/tiff'],
-  [/^RIFF....WEBPVP8 /, 'image/webp'],
-]);
-
-export async function sniffMimeType(blob: Blob): Promise<string> {
-  const firstChunk = await blobToArrayBuffer(blob.slice(0, 16));
-  const firstChunkString =
-    Array.from(new Uint8Array(firstChunk))
-      .map(v => String.fromCodePoint(v))
-      .join('');
-  for (const [detector, mimeType] of magicNumberToMimeType) {
-    if (detector.test(firstChunkString)) {
-      return mimeType;
-    }
+/**
+ * Render one or two loaded images side by side into a single composite canvas
+ * (matching their height proportionally so comparisons align cleanly).
+ */
+export function renderSideBySideCanvas(
+  left: DecodedImage | undefined,
+  right: DecodedImage | undefined,
+  gap = 4,
+): HTMLCanvasElement {
+  if (!left && !right) {
+    throw new Error('Load at least one image before exporting.');
   }
-  return '';
+
+  const targetHeight = Math.max(left?.height ?? 0, right?.height ?? 0);
+  const leftDrawWidth = left ? Math.round((left.width * targetHeight) / left.height) : 0;
+  const rightDrawWidth = right ? Math.round((right.width * targetHeight) / right.height) : 0;
+  const activeGap = left && right ? gap : 0;
+
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, leftDrawWidth + activeGap + rightDrawWidth);
+  canvas.height = Math.max(1, targetHeight);
+
+  const ctx = canvas.getContext('2d');
+  if (!ctx) throw new Error('Canvas 2D context is not available');
+
+  if (left && right) {
+    ctx.fillStyle = '#1f2937';
+    ctx.fillRect(leftDrawWidth, 0, activeGap, targetHeight);
+  }
+
+  if (left) {
+    ctx.drawImage(left.bitmap, 0, 0, leftDrawWidth, targetHeight);
+  }
+  if (right) {
+    ctx.drawImage(right.bitmap, leftDrawWidth + activeGap, 0, rightDrawWidth, targetHeight);
+  }
+
+  return canvas;
 }
 
-export function createImageBitmapPolyfill(blob: Blob): Promise<ImageBitmap> {
-  return createImageBitmap(blob);
-}
-
-/**
- * @param field An HTMLInputElement, but the casting is done here to tidy up onChange.
- */
-export function inputFieldValueAsNumber(field: any): number {
-  return Number((field as HTMLInputElement).value);
-}
-
-/**
- * @param field An HTMLInputElement, but the casting is done here to tidy up onChange.
- */
-export function inputFieldCheckedAsNumber(field: any): number {
-  return Number((field as HTMLInputElement).checked);
+/** Format image filename and pixel dimensions for display. */
+export function formatImageMeta(name: string, width: number, height: number): string {
+  return `${name} · ${width} × ${height}`;
 }

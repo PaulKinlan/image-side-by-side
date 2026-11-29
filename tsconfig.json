@@ -2,15 +2,17 @@
   "compileOnSave": false,
   "compilerOptions": {
     "strict": true,
-    "target": "es2017",
-    "module": "esnext",
-    "moduleResolution": "node",
-    "experimentalDecorators": true,
+    "target": "ES2020",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2020", "DOM", "DOM.Iterable"],
     "noUnusedLocals": true,
     "sourceMap": true,
-    "jsx": "react",
-    "jsxFactory": "h",
+    "jsx": "react-jsx",
+    "jsxImportSource": "preact",
     "allowJs": false,
-    "baseUrl": "."
-  }
+    "skipLibCheck": true,
+    "noEmit": true
+  },
+  "include": ["src"]
 }

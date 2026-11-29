@@ -3,8 +3,8 @@ pinch-zoom {
   overflow: hidden;
   touch-action: none;
   --scale: 1;
-  --x: 0;
-  --y: 0;
+  --x: 0px;
+  --y: 0px;
 }
 
 pinch-zoom > * {

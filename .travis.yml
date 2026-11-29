@@ -1,11 +1,13 @@
 language: node_js
 node_js:
-- node
+  - '22'
 cache: npm
-script: npm run build || npm run build # scss ts definitions need to be generated before an actual build
+script:
+  - npm run lint
+  - npm run build
+  - npm test
 deploy:
   provider: firebase
-  skip_cleanup: true # stop build folder being cleared up
+  skip_cleanup: true
   on:
     branch: master
-   

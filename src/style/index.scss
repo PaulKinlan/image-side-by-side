@@ -1,17 +1,71 @@
-/*
-Note: These styles are temporary. They will be replaced before going live.
-*/
+@use './reset.scss';
 
-@import './reset.scss';
-
-html, body {
-  height: 100%;
-  width: 100%;
-  padding: 0;
-  margin: 0;
-  font: 14px/1.3 Roboto,'Helvetica Neue',arial,helvetica,sans-serif;
-  overflow: hidden;
-  overscroll-behavior: none;
-  contain: strict;
+:root {
+  color-scheme: light dark;
+  --bg-app: #f6f7f9;
+  --bg-surface: #ffffff;
+  --bg-pane: #eceff4;
+  --bg-overlay: rgba(17, 24, 39, 0.84);
+  --border-color: #d1d5db;
+  --text-primary: #111827;
+  --text-secondary: #4b5563;
+  --text-on-overlay: #f9fafb;
+  --accent: #673ab8;
+  --accent-hover: #532c99;
+  --accent-contrast: #ffffff;
+  --focus-ring: #673ab8;
+  --danger-bg: #fef2f2;
+  --danger-border: #dc2626;
+  --danger-text: #991b1b;
+  --drop-valid-bg: rgba(22, 163, 74, 0.16);
+  --drop-valid-border: #16a34a;
+  --drop-invalid-bg: rgba(220, 38, 38, 0.16);
+  --drop-invalid-border: #dc2626;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg-app: #0f172a;
+    --bg-surface: #1e293b;
+    --bg-pane: #111827;
+    --bg-overlay: rgba(15, 23, 42, 0.88);
+    --border-color: #334155;
+    --text-primary: #f8fafc;
+    --text-secondary: #cbd5e1;
+    --text-on-overlay: #f8fafc;
+    --accent: #a78bfa;
+    --accent-hover: #c4b5fd;
+    --accent-contrast: #0f172a;
+    --focus-ring: #c4b5fd;
+    --danger-bg: #450a0a;
+    --danger-border: #f87171;
+    --danger-text: #fecaca;
+    --drop-valid-bg: rgba(34, 197, 94, 0.2);
+    --drop-valid-border: #4ade80;
+    --drop-invalid-bg: rgba(248, 113, 113, 0.2);
+    --drop-invalid-border: #f87171;
+  }
+}
+
+html,
+body,
+#app {
+  height: 100%;
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.5;
+  color: var(--text-primary);
+  background: var(--bg-app);
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+
+@media (forced-colors: active) {
+  :root {
+    --border-color: ButtonText;
+    --focus-ring: Highlight;
+  }
+}
