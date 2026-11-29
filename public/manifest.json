@@ -1,0 +1,16 @@
+{
+  "name": "Image Side by Side",
+  "short_name": "SideBySide",
+  "description": "Compare two images side by side with synchronized zoom, pan, drag-and-drop, and paste.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#673ab8",
+  "icons": [
+    {
+      "src": "/assets/icon.png",
+      "type": "image/png",
+      "sizes": "256x256"
+    }
+  ]
+}
