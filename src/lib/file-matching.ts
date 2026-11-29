@@ -65,6 +65,43 @@ export function firstMatchingItem(
   });
 }
 
+/** Extract all matching and rejected files from a drag/clipboard `DataTransfer`. */
+export function getMatchingFilesData(
+  data: DataTransfer | null | undefined,
+  acceptVal: string,
+): { files: File[]; rejectedFiles: File[] } {
+  if (!data) return { files: [], rejectedFiles: [] };
+
+  const candidates: File[] = [];
+
+  if (data.items && data.items.length > 0) {
+    for (const item of Array.from(data.items)) {
+      if (item.kind !== 'file') continue;
+      const candidate = typeof item.getAsFile === 'function' ? item.getAsFile() : null;
+      if (candidate) {
+        candidates.push(candidate);
+      }
+    }
+  }
+
+  if (candidates.length === 0 && data.files && data.files.length > 0) {
+    candidates.push(...Array.from(data.files));
+  }
+
+  const files: File[] = [];
+  const rejectedFiles: File[] = [];
+
+  for (const candidate of candidates) {
+    if (matchesAccept(candidate.type, candidate.name, acceptVal)) {
+      files.push(candidate);
+    } else {
+      rejectedFiles.push(candidate);
+    }
+  }
+
+  return { files, rejectedFiles };
+}
+
 /** Extract the first matching file from a drag/clipboard `DataTransfer` (including `files` fallback). */
 export function getMatchingFileData(
   data: DataTransfer | null | undefined,
@@ -75,28 +112,14 @@ export function getMatchingFileData(
   if (data.items && data.items.length > 0) {
     const matchingItem = firstMatchingItem(data.items, acceptVal);
     if (matchingItem) {
-      const file = matchingItem.getAsFile() || undefined;
+      const file = typeof matchingItem.getAsFile === 'function' ? matchingItem.getAsFile() || undefined : undefined;
       if (file) return { file };
-    }
-    for (const item of Array.from(data.items)) {
-      if (item.kind === 'file') {
-        const candidate = item.getAsFile() || undefined;
-        if (candidate && matchesAccept(candidate.type, candidate.name, acceptVal)) {
-          return { file: candidate };
-        }
-        if (candidate) {
-          return { rejectedFile: candidate };
-        }
-      }
     }
   }
 
-  if (data.files && data.files.length > 0) {
-    const files = Array.from(data.files);
-    const matched = files.find((file) => matchesAccept(file.type, file.name, acceptVal));
-    if (matched) return { file: matched };
-    return { rejectedFile: files[0] };
-  }
+  const { files, rejectedFiles } = getMatchingFilesData(data, acceptVal);
+  if (files.length > 0) return { file: files[0] };
+  if (rejectedFiles.length > 0) return { rejectedFile: rejectedFiles[0] };
 
   return {};
 }

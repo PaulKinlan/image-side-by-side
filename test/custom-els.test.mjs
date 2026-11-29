@@ -110,6 +110,23 @@ describe('Custom elements and PointerTracker', () => {
     el.dispatchEvent(pasteEv);
     assert.equal(dropped.length, 2);
     assert.equal(dropped[1].action, 'paste');
+
+    // Multi-file drop preserves all matching files in event.files while keeping event.file.
+    const secondFile = new File(['webp'], 'second.webp', { type: 'image/webp' });
+    const multiDrop = new dom.window.Event('drop');
+    Object.defineProperty(multiDrop, 'dataTransfer', {
+      value: {
+        items: [
+          { kind: 'file', type: 'image/png', getAsFile: () => validFile },
+          { kind: 'file', type: 'image/webp', getAsFile: () => secondFile },
+        ],
+        files: [validFile, secondFile],
+      },
+    });
+    el.dispatchEvent(multiDrop);
+    assert.equal(dropped.length, 3);
+    assert.equal(dropped[2].file, validFile);
+    assert.deepEqual(dropped[2].files, [validFile, secondFile]);
   });
 
   it('PointerTracker ignores non-left buttons and clears pointers on cancel', async () => {
@@ -180,5 +197,25 @@ describe('Custom elements and PointerTracker', () => {
     assert.equal(pz.x, 0);
     assert.equal(pz.y, 0);
     assert.equal(changeCount, 2);
+
+    // Arrow keys nudge by 1px, Shift+Arrow nudges by 10px, and +/- zoom.
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }));
+    assert.equal(pz.x, 1);
+    assert.equal(pz.y, 0);
+
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowRight', shiftKey: true, bubbles: true }));
+    assert.equal(pz.x, -9);
+
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    assert.equal(pz.y, 1);
+
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: 'ArrowDown', shiftKey: true, bubbles: true }));
+    assert.equal(pz.y, -9);
+
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '+', bubbles: true }));
+    assert.equal(pz.scale, 1.25);
+
+    pz.dispatchEvent(new dom.window.KeyboardEvent('keydown', { key: '-', bubbles: true }));
+    assert.equal(pz.scale, 1);
   });
 });

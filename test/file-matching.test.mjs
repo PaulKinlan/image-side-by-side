@@ -8,6 +8,7 @@ const {
   inferMimeFromFilename,
   matchesAccept,
   getMatchingFileData,
+  getMatchingFilesData,
 } = await import('../src/lib/file-matching.ts');
 
 describe('file matching utilities', () => {
@@ -55,5 +56,32 @@ describe('file matching utilities', () => {
 
     // Handles null/undefined DataTransfer safely.
     assert.deepEqual(getMatchingFileData(null, 'image/*'), {});
+  });
+
+  it('extracts multiple matching files and partitions rejected files via getMatchingFilesData', () => {
+    const img1 = { name: 'first.png', type: 'image/png' };
+    const img2 = { name: 'second.webp', type: '' };
+    const txt = { name: 'readme.txt', type: 'text/plain' };
+
+    const dt = {
+      items: [
+        { kind: 'file', type: 'image/png', getAsFile: () => img1 },
+        { kind: 'file', type: 'text/plain', getAsFile: () => txt },
+        { kind: 'file', type: '', getAsFile: () => img2 },
+      ],
+      files: [],
+    };
+    const res = getMatchingFilesData(dt, 'image/*');
+    assert.deepEqual(res.files, [img1, img2]);
+    assert.deepEqual(res.rejectedFiles, [txt]);
+
+    const dtFallback = {
+      items: [],
+      files: [img1, img2],
+    };
+    assert.deepEqual(getMatchingFilesData(dtFallback, 'image/*'), {
+      files: [img1, img2],
+      rejectedFiles: [],
+    });
   });
 });

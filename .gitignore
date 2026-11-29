@@ -1,5 +1,6 @@
 node_modules
 /build
+/.wrangler
 /*.log
 *.scss.d.ts
 *.css.d.ts
