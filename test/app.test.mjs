@@ -200,6 +200,12 @@ describe('App integration behavior', () => {
     await flushMicrotasks();
     assert.equal(pzLeft.scale, 3);
     assert.equal(pzRight.scale, 2);
+    assert.ok(root.textContent.includes('300%'));
+
+    // Focusing the right pane updates toolbar zoom readout to right pane's scale.
+    pzRight.dispatchEvent(new dom.window.Event('focus'));
+    await flushMicrotasks();
+    assert.ok(root.textContent.includes('200%'));
 
     // Swap images -> left & right metadata swap cleanly.
     const swapBtn = Array.from(root.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Swap');
@@ -208,6 +214,7 @@ describe('App integration behavior', () => {
     const footers = root.querySelectorAll('[class*="metaText"]');
     assert.ok(footers[0].textContent.includes('right.png · 120 × 80'));
     assert.ok(footers[1].textContent.includes('left-wide.png · 400 × 200'));
+    assert.ok(root.textContent.includes('200%'));
 
     // Export PNG -> produces composite PNG download and revokes object URL.
     const exportBtn = Array.from(root.querySelectorAll('button')).find((b) => b.textContent.trim() === 'Export PNG');
@@ -217,11 +224,12 @@ describe('App integration behavior', () => {
     assert.equal(env.createdDownloads[0].download, 'side-by-side.png');
     assert.deepEqual(env.revokedUrls, ['blob:mock-export-url']);
 
-    // Clear left pane -> closes its ImageBitmap.
+    // Clear left pane -> closes its ImageBitmap and keeps right pane's 300% zoom readout.
     const clearLeftBtn = root.querySelector('button[aria-label="Clear left image"]');
     clearLeftBtn.click();
     await flushMicrotasks();
     assert.deepEqual(env.closedFiles, ['right.png']);
+    assert.ok(root.textContent.includes('300%'));
 
     // Unmount closes remaining ImageBitmap.
     render(null, root);

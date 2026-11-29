@@ -253,8 +253,12 @@ export default class App extends Component<Props, State> {
   private onRightPinchZoomChange = () => this.onPinchZoomChange('right');
 
   private onFocusPane = (side: ImageSide): void => {
-    if (this.state.activeSide !== side) {
-      this.setState({ activeSide: side });
+    const controlledSide = this.state[side] ? side : this.getControlledSide();
+    const controlledZoom = this.state[controlledSide] ? this.getPinchZoom(controlledSide) : null;
+    const nextZoomPercent = controlledZoom ? Math.round(controlledZoom.scale * 100) : 100;
+
+    if (this.state.activeSide !== side || this.state.zoomPercent !== nextZoomPercent) {
+      this.setState({ activeSide: side, zoomPercent: nextZoomPercent });
     }
   };
 
@@ -324,10 +328,17 @@ export default class App extends Component<Props, State> {
       if (this.pinchZoomRight && leftSnapshot) {
         this.pinchZoomRight.setTransform({ ...leftSnapshot, allowChangeEvent: false });
       }
+      const controlled = this.getControlledSide();
+      const controlledZoom = this.state[controlled] ? this.getPinchZoom(controlled) : null;
+      const nextZoomPercent = controlledZoom ? Math.round(controlledZoom.scale * 100) : 100;
+      if (this.state.zoomPercent !== nextZoomPercent) {
+        this.setState({ zoomPercent: nextZoomPercent });
+      }
     });
   };
 
-  private onClearPane = (side: ImageSide): void => {
+  private onClearPane = (side: ImageSide, event?: Event): void => {
+    event?.stopPropagation();
     this.loadSequence[side] += 1;
     const input = this.getInput(side);
     if (input) input.value = '';
@@ -349,8 +360,8 @@ export default class App extends Component<Props, State> {
     });
   };
 
-  private onClearLeft = () => this.onClearPane('left');
-  private onClearRight = () => this.onClearPane('right');
+  private onClearLeft = (event: Event) => this.onClearPane('left', event);
+  private onClearRight = (event: Event) => this.onClearPane('right', event);
 
   private onReplaceLeft = () => this.inputLeft?.click();
   private onReplaceRight = () => this.inputRight?.click();

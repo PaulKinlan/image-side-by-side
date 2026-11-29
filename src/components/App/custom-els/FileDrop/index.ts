@@ -107,6 +107,7 @@ export class FileDrop extends HTMLElement {
       event.preventDefault();
       this.dispatchEvent(new FileDropEvent('filedrop', { action: 'paste', file }));
     } else if (rejectedFile) {
+      event.preventDefault();
       this.dispatchEvent(new FileDropEvent('filedropinvalid', { action: 'paste', file: rejectedFile }));
     }
   };
