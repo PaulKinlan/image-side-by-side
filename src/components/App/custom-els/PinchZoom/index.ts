@@ -108,6 +108,11 @@ export default class PinchZoom extends HTMLElement {
     this._applyChange({ scaleDiff, originX, originY }, allowChangeEvent);
   }
 
+  /** Pan the viewport by a pixel delta. */
+  panBy(panX: number, panY: number, allowChangeEvent = true): void {
+    this._applyChange({ panX, panY }, allowChangeEvent);
+  }
+
   /** Update the stage with a given scale/x/y, clamped to container bounds. */
   setTransform(opts: SetTransformOpts = {}): void {
     const {
@@ -182,7 +187,7 @@ export default class PinchZoom extends HTMLElement {
   private _onKeyDown = (event: KeyboardEvent): void => {
     if (event.target !== this) return;
 
-    const panStep = 32;
+    const panStep = event.shiftKey ? 10 : 1;
     switch (event.key) {
       case 'ArrowLeft':
         event.preventDefault();

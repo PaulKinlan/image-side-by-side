@@ -2,49 +2,32 @@
 
 :root {
   color-scheme: light dark;
-  --bg-app: #f6f7f9;
-  --bg-surface: #ffffff;
-  --bg-pane: #eceff4;
-  --bg-overlay: rgba(17, 24, 39, 0.84);
-  --border-color: #d1d5db;
-  --text-primary: #111827;
-  --text-secondary: #4b5563;
-  --text-on-overlay: #f9fafb;
-  --accent: #673ab8;
-  --accent-hover: #532c99;
-  --accent-contrast: #ffffff;
-  --focus-ring: #673ab8;
-  --danger-bg: #fef2f2;
-  --danger-border: #dc2626;
-  --danger-text: #991b1b;
-  --drop-valid-bg: rgba(22, 163, 74, 0.16);
-  --drop-valid-border: #16a34a;
-  --drop-invalid-bg: rgba(220, 38, 38, 0.16);
-  --drop-invalid-border: #dc2626;
-}
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --bg-app: #0f172a;
-    --bg-surface: #1e293b;
-    --bg-pane: #111827;
-    --bg-overlay: rgba(15, 23, 42, 0.88);
-    --border-color: #334155;
-    --text-primary: #f8fafc;
-    --text-secondary: #cbd5e1;
-    --text-on-overlay: #f8fafc;
-    --accent: #a78bfa;
-    --accent-hover: #c4b5fd;
-    --accent-contrast: #0f172a;
-    --focus-ring: #c4b5fd;
-    --danger-bg: #450a0a;
-    --danger-border: #f87171;
-    --danger-text: #fecaca;
-    --drop-valid-bg: rgba(34, 197, 94, 0.2);
-    --drop-valid-border: #4ade80;
-    --drop-invalid-bg: rgba(248, 113, 113, 0.2);
-    --drop-invalid-border: #f87171;
-  }
+  --bg-app: light-dark(#f4f5f7, #0b0d12);
+  --bg-surface: light-dark(#ffffff, #131722);
+  --bg-elevated: light-dark(#f8f9fb, #1a2030);
+  --bg-pane: light-dark(#e9edf2, #0f131c);
+  --bg-checker-a: light-dark(rgba(15, 23, 42, 0.045), rgba(255, 255, 255, 0.04));
+  --bg-checker-b: transparent;
+  --bg-overlay: light-dark(rgba(15, 23, 42, 0.86), rgba(9, 11, 16, 0.9));
+  --border-color: light-dark(#d0d7e2, #262e40);
+  --border-strong: light-dark(#94a3b8, #3b4761);
+  --workspace-divider: light-dark(#cbd5e1, #1e2535);
+  --text-primary: light-dark(#0f172a, #f1f5f9);
+  --text-secondary: light-dark(#475569, #94a3b8);
+  --text-on-overlay: #f8fafc;
+  --accent: light-dark(#5b3cc4, #8b5cf6);
+  --accent-hover: light-dark(#4a2da8, #a78bfa);
+  --accent-soft: light-dark(rgba(91, 60, 196, 0.1), rgba(139, 92, 246, 0.18));
+  --accent-contrast: #ffffff;
+  --focus-ring: light-dark(#5b3cc4, #c4b5fd);
+  --danger-bg: light-dark(#fef2f2, #3b0d11);
+  --danger-border: light-dark(#dc2626, #f87171);
+  --danger-text: light-dark(#991b1b, #fecaca);
+  --drop-valid-bg: light-dark(rgba(22, 163, 74, 0.14), rgba(34, 197, 94, 0.18));
+  --drop-valid-border: light-dark(#15803d, #4ade80);
+  --drop-invalid-bg: light-dark(rgba(220, 38, 38, 0.14), rgba(248, 113, 113, 0.18));
+  --drop-invalid-border: light-dark(#dc2626, #f87171);
 }
 
 html,
@@ -66,6 +49,7 @@ body,
 @media (forced-colors: active) {
   :root {
     --border-color: ButtonText;
+    --border-strong: ButtonText;
     --focus-ring: Highlight;
   }
 }

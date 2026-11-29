@@ -1,9 +1,10 @@
-import { getMatchingFileData } from '../../../../lib/file-matching';
+import { getMatchingFileData, getMatchingFilesData } from '../../../../lib/file-matching';
 import './styles.css';
 
 interface FileDropEventInit extends EventInit {
   action: FileDropAccept;
   file: File;
+  files?: readonly File[];
 }
 
 export type FileDropAccept = 'drop' | 'paste';
@@ -19,12 +20,15 @@ function fixExtendedEvent(
 
 export class FileDropEvent extends Event {
   private _action: FileDropAccept;
-  private _file: File;
+  private _files: readonly File[];
 
   constructor(typeArg: string, eventInitDict: FileDropEventInit) {
     super(typeArg, { bubbles: true, ...eventInitDict });
     fixExtendedEvent(this, FileDropEvent);
-    this._file = eventInitDict.file;
+    this._files =
+      eventInitDict.files && eventInitDict.files.length > 0
+        ? [...eventInitDict.files]
+        : [eventInitDict.file];
     this._action = eventInitDict.action;
   }
 
@@ -33,7 +37,11 @@ export class FileDropEvent extends Event {
   }
 
   get file(): File {
-    return this._file;
+    return this._files[0];
+  }
+
+  get files(): readonly File[] {
+    return this._files;
   }
 }
 
@@ -93,22 +101,34 @@ export class FileDrop extends HTMLElement {
   private _onDrop = (event: DragEvent) => {
     event.preventDefault();
     this._reset();
-    const { file, rejectedFile } = getMatchingFileData(event.dataTransfer, this.accept);
-    if (file) {
-      this.dispatchEvent(new FileDropEvent('filedrop', { action: 'drop', file }));
-    } else if (rejectedFile) {
-      this.dispatchEvent(new FileDropEvent('filedropinvalid', { action: 'drop', file: rejectedFile }));
+    const { files, rejectedFiles } = getMatchingFilesData(event.dataTransfer, this.accept);
+    if (files.length > 0) {
+      this.dispatchEvent(new FileDropEvent('filedrop', { action: 'drop', file: files[0], files }));
+    } else if (rejectedFiles.length > 0) {
+      this.dispatchEvent(
+        new FileDropEvent('filedropinvalid', {
+          action: 'drop',
+          file: rejectedFiles[0],
+          files: rejectedFiles,
+        }),
+      );
     }
   };
 
   private _onPaste = (event: ClipboardEvent) => {
-    const { file, rejectedFile } = getMatchingFileData(event.clipboardData, this.accept);
-    if (file) {
+    const { files, rejectedFiles } = getMatchingFilesData(event.clipboardData, this.accept);
+    if (files.length > 0) {
       event.preventDefault();
-      this.dispatchEvent(new FileDropEvent('filedrop', { action: 'paste', file }));
-    } else if (rejectedFile) {
+      this.dispatchEvent(new FileDropEvent('filedrop', { action: 'paste', file: files[0], files }));
+    } else if (rejectedFiles.length > 0) {
       event.preventDefault();
-      this.dispatchEvent(new FileDropEvent('filedropinvalid', { action: 'paste', file: rejectedFile }));
+      this.dispatchEvent(
+        new FileDropEvent('filedropinvalid', {
+          action: 'paste',
+          file: rejectedFiles[0],
+          files: rejectedFiles,
+        }),
+      );
     }
   };
 

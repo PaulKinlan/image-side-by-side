@@ -1,13 +1,17 @@
-import { Component, Fragment } from 'preact';
+import { Component, Fragment, JSX as PreactJSX } from 'preact';
 import {
-  canvasToPngBlob,
+  buildExportFilename,
+  ComparisonLayout,
   decodeImageFile,
   DecodedImage,
   drawImageToCanvas,
+  exportCanvasToBlob,
+  ExportFormat,
+  formatByteSize,
   formatImageMeta,
-  renderSideBySideCanvas,
+  renderCompositeCanvas,
 } from '../../lib/util';
-import { getMatchingFileData } from '../../lib/file-matching';
+import { getMatchingFilesData } from '../../lib/file-matching';
 import style from './style.module.scss';
 
 import { FileDropEvent } from './custom-els/FileDrop';
@@ -29,16 +33,46 @@ interface State {
   right?: LoadedPane;
   syncZoom: boolean;
   pixelated: boolean;
+  layout: ComparisonLayout;
+  gap: 0 | 4 | 16;
+  exportFormat: ExportFormat;
+  estimatedBytes: number | null;
+  estimatingSize: boolean;
+  copiedToClipboard: boolean;
+  pageDragValid: boolean | null;
   zoomPercent: number;
   activeSide: ImageSide;
   error?: string;
   statusMessage: string;
 }
 
+const FORMAT_LABELS: Record<ExportFormat, string> = {
+  'image/png': 'PNG',
+  'image/webp': 'WebP',
+  'image/jpeg': 'JPEG',
+};
+
+function isEditableTarget(target: EventTarget | null): boolean {
+  if (!target || typeof target !== 'object') return false;
+  const el = target as HTMLElement;
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  const ce = typeof el.getAttribute === 'function' ? el.getAttribute('contenteditable') : null;
+  return ce === '' || ce === 'true' || ce === 'plaintext-only';
+}
+
 export default class App extends Component<Props, State> {
   state: State = {
     syncZoom: true,
     pixelated: false,
+    layout: 'side-by-side',
+    gap: 4,
+    exportFormat: 'image/png',
+    estimatedBytes: null,
+    estimatingSize: false,
+    copiedToClipboard: false,
+    pageDragValid: null,
     zoomPercent: 100,
     activeSide: 'left',
     statusMessage: '',
@@ -55,20 +89,87 @@ export default class App extends Component<Props, State> {
   private lastDrawnRight?: DecodedImage;
   private isSyncing = false;
   private loadSequence: Record<ImageSide, number> = { left: 0, right: 0 };
+  private pageDragCounter = 0;
+  private estimateSequence = 0;
+  private estimateTimer: number | undefined;
+  private copyResetTimer: number | undefined;
+  private unmounted = false;
 
   componentDidMount(): void {
     document.addEventListener('paste', this.onDocumentPaste);
+    document.addEventListener('keydown', this.onDocumentKeyDown);
+    document.addEventListener('dragenter', this.onDocumentDragEnter);
+    document.addEventListener('dragover', this.onDocumentDragOver);
+    document.addEventListener('dragleave', this.onDocumentDragLeave);
+    document.addEventListener('drop', this.onDocumentDrop);
+    document.addEventListener('dragend', this.onDocumentDragEnd);
   }
 
   componentWillUnmount(): void {
+    this.unmounted = true;
     document.removeEventListener('paste', this.onDocumentPaste);
+    document.removeEventListener('keydown', this.onDocumentKeyDown);
+    document.removeEventListener('dragenter', this.onDocumentDragEnter);
+    document.removeEventListener('dragover', this.onDocumentDragOver);
+    document.removeEventListener('dragleave', this.onDocumentDragLeave);
+    document.removeEventListener('drop', this.onDocumentDrop);
+    document.removeEventListener('dragend', this.onDocumentDragEnd);
+
+    if (this.estimateTimer !== undefined) {
+      window.clearTimeout(this.estimateTimer);
+    }
+    if (this.copyResetTimer !== undefined) {
+      window.clearTimeout(this.copyResetTimer);
+    }
+
     this.state.left?.image.close();
     this.state.right?.image.close();
   }
 
-  componentDidUpdate(): void {
+  componentDidUpdate(_prevProps: Props, prevState: State): void {
     this.syncCanvas('left', this.canvasLeft, this.state.left?.image);
     this.syncCanvas('right', this.canvasRight, this.state.right?.image);
+
+    if (
+      prevState.left !== this.state.left ||
+      prevState.right !== this.state.right ||
+      prevState.layout !== this.state.layout ||
+      prevState.gap !== this.state.gap ||
+      prevState.exportFormat !== this.state.exportFormat
+    ) {
+      this.scheduleByteSizeEstimate();
+    }
+  }
+
+  private scheduleByteSizeEstimate(): void {
+    if (this.estimateTimer !== undefined) {
+      window.clearTimeout(this.estimateTimer);
+      this.estimateTimer = undefined;
+    }
+
+    const seq = ++this.estimateSequence;
+    const { left, right, layout, gap, exportFormat } = this.state;
+
+    if (!left && !right) {
+      if (this.state.estimatedBytes !== null || this.state.estimatingSize) {
+        this.setState({ estimatedBytes: null, estimatingSize: false });
+      }
+      return;
+    }
+
+    this.setState({ estimatingSize: true });
+    this.estimateTimer = window.setTimeout(async () => {
+      this.estimateTimer = undefined;
+      try {
+        const canvas = renderCompositeCanvas(left?.image, right?.image, { layout, gap });
+        const blob = await exportCanvasToBlob(canvas, exportFormat);
+        if (this.unmounted || seq !== this.estimateSequence) return;
+        this.setState({ estimatedBytes: blob.size, estimatingSize: false });
+      } catch {
+        if (this.unmounted || seq !== this.estimateSequence) return;
+        this.setState({ estimatedBytes: null, estimatingSize: false });
+      }
+    }, 150);
   }
 
   private syncCanvas(
@@ -125,19 +226,40 @@ export default class App extends Component<Props, State> {
     return side === 'left' ? this.inputLeft : this.inputRight;
   }
 
+  private getNextTargetSide(): ImageSide {
+    if (!this.state.left) return 'left';
+    if (!this.state.right) return 'right';
+    return this.state.activeSide;
+  }
+
+  private async loadFiles(files: readonly File[], preferredSide?: ImageSide): Promise<void> {
+    if (files.length >= 2) {
+      await Promise.all([
+        this.updateFile(files[0], 'left'),
+        this.updateFile(files[1], 'right'),
+      ]);
+      return;
+    }
+
+    if (files.length === 1) {
+      await this.updateFile(files[0], preferredSide ?? this.getNextTargetSide());
+    }
+  }
+
   private onFileChange = async (event: Event, side: ImageSide): Promise<void> => {
     const fileInput = event.currentTarget as HTMLInputElement;
-    const file = fileInput.files && fileInput.files[0];
+    const files = fileInput.files ? Array.from(fileInput.files) : [];
     fileInput.value = '';
-    if (!file) return;
-    await this.updateFile(file, side);
+    if (files.length === 0) return;
+    await this.loadFiles(files, side);
   };
 
   private onLeftFileChange = (event: Event) => this.onFileChange(event, 'left');
   private onRightFileChange = (event: Event) => this.onFileChange(event, 'right');
 
   private onFileDrop = async (event: FileDropEvent, side: ImageSide): Promise<void> => {
-    await this.updateFile(event.file, side);
+    const files = event.files && event.files.length > 0 ? event.files : [event.file];
+    await this.loadFiles(files, side);
   };
 
   private onLeftFileDrop = (event: FileDropEvent) => this.onFileDrop(event, 'left');
@@ -154,21 +276,126 @@ export default class App extends Component<Props, State> {
   private onLeftInvalidDrop = (event: FileDropEvent) => this.onInvalidDrop(event, 'left');
   private onRightInvalidDrop = (event: FileDropEvent) => this.onInvalidDrop(event, 'right');
 
-  private onDocumentPaste = (event: ClipboardEvent): void => {
+  private onDocumentDragEnter = (event: DragEvent): void => {
+    this.pageDragCounter += 1;
+    if (this.pageDragCounter > 1) return;
+
+    const dt = event.dataTransfer;
+    const hasItems = Boolean(dt && dt.items && dt.items.length > 0);
+    const hasFiles = Boolean(dt && dt.files && dt.files.length > 0);
+    const { files } = getMatchingFilesData(dt, 'image/*');
+    const valid = (!hasItems && !hasFiles) || files.length > 0;
+    this.setState({ pageDragValid: valid });
+  };
+
+  private onDocumentDragOver = (event: DragEvent): void => {
     if (event.defaultPrevented) return;
-    const { file, rejectedFile } = getMatchingFileData(event.clipboardData, 'image/*');
-    if (file) {
-      event.preventDefault();
-      const targetSide: ImageSide = !this.state.left
-        ? 'left'
-        : !this.state.right
-          ? 'right'
-          : this.state.activeSide;
-      void this.updateFile(file, targetSide);
-    } else if (rejectedFile) {
+    event.preventDefault();
+    if (event.dataTransfer) {
+      event.dataTransfer.dropEffect = 'copy';
+    }
+  };
+
+  private onDocumentDragLeave = (): void => {
+    this.pageDragCounter = Math.max(0, this.pageDragCounter - 1);
+    if (this.pageDragCounter === 0 && this.state.pageDragValid !== null) {
+      this.setState({ pageDragValid: null });
+    }
+  };
+
+  private onDocumentDragEnd = (): void => {
+    this.pageDragCounter = 0;
+    if (this.state.pageDragValid !== null) {
+      this.setState({ pageDragValid: null });
+    }
+  };
+
+  private onDocumentDrop = (event: DragEvent): void => {
+    this.pageDragCounter = 0;
+    if (this.state.pageDragValid !== null) {
+      this.setState({ pageDragValid: null });
+    }
+    if (event.defaultPrevented) return;
+
+    event.preventDefault();
+    const { files, rejectedFiles } = getMatchingFilesData(event.dataTransfer, 'image/*');
+    if (files.length > 0) {
+      void this.loadFiles(files);
+    } else if (rejectedFiles.length > 0) {
+      const name = rejectedFiles[0].name ? ` "${rejectedFiles[0].name}"` : '';
       this.setState({
-        error: `Clipboard item "${rejectedFile.name}" is not a supported image.`,
+        error: `Cannot load${name}. Please drop a valid image file.`,
       });
+    }
+  };
+
+  private onDocumentPaste = (event: ClipboardEvent): void => {
+    if (event.defaultPrevented || isEditableTarget(event.target)) return;
+    const { files, rejectedFiles } = getMatchingFilesData(event.clipboardData, 'image/*');
+    if (files.length > 0) {
+      event.preventDefault();
+      void this.loadFiles(files);
+    } else if (rejectedFiles.length > 0) {
+      this.setState({
+        error: `Clipboard item "${rejectedFiles[0].name}" is not a supported image.`,
+      });
+    }
+  };
+
+  private onDocumentKeyDown = (event: KeyboardEvent): void => {
+    if (
+      event.defaultPrevented ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      isEditableTarget(event.target)
+    ) {
+      return;
+    }
+
+    const hasAnyImage = Boolean(this.state.left || this.state.right);
+    if (!hasAnyImage) return;
+
+    const panStep = event.shiftKey ? 10 : 1;
+
+    switch (event.key) {
+      case 's':
+      case 'S':
+        event.preventDefault();
+        this.onSwapImages();
+        break;
+      case 'ArrowLeft':
+        event.preventDefault();
+        this.nudgeActivePane(panStep, 0);
+        break;
+      case 'ArrowRight':
+        event.preventDefault();
+        this.nudgeActivePane(-panStep, 0);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        this.nudgeActivePane(0, panStep);
+        break;
+      case 'ArrowDown':
+        event.preventDefault();
+        this.nudgeActivePane(0, -panStep);
+        break;
+      case '+':
+      case '=':
+        event.preventDefault();
+        this.onZoomIn();
+        break;
+      case '-':
+      case '_':
+        event.preventDefault();
+        this.onZoomOut();
+        break;
+      case '0':
+        event.preventDefault();
+        this.onResetZoom();
+        break;
+      default:
+        break;
     }
   };
 
@@ -176,7 +403,7 @@ export default class App extends Component<Props, State> {
     const token = ++this.loadSequence[side];
     try {
       const decoded = await decodeImageFile(file);
-      if (token !== this.loadSequence[side]) {
+      if (token !== this.loadSequence[side] || this.unmounted) {
         decoded.close();
         return;
       }
@@ -214,7 +441,7 @@ export default class App extends Component<Props, State> {
         }
       });
     } catch (err) {
-      if (token !== this.loadSequence[side]) return;
+      if (token !== this.loadSequence[side] || this.unmounted) return;
       const reason = err instanceof Error ? err.message : 'Could not decode image file.';
       this.setState({
         error: `Failed to load ${side} image (${file.name || 'file'}): ${reason}`,
@@ -286,9 +513,44 @@ export default class App extends Component<Props, State> {
     }));
   };
 
+  private onLayoutChange = (event: Event): void => {
+    const select = event.currentTarget as HTMLSelectElement;
+    const layout = select.value === 'stacked' ? 'stacked' : 'side-by-side';
+    this.setState({
+      layout,
+      statusMessage: layout === 'stacked' ? 'Switched to stacked layout.' : 'Switched to side-by-side layout.',
+    });
+  };
+
+  private onGapChange = (event: Event): void => {
+    const select = event.currentTarget as HTMLSelectElement;
+    const parsed = Number(select.value);
+    const gap: 0 | 4 | 16 = parsed === 0 || parsed === 16 ? parsed : 4;
+    this.setState({
+      gap,
+      statusMessage: `Pane gap set to ${gap}px.`,
+    });
+  };
+
+  private onExportFormatChange = (event: Event): void => {
+    const select = event.currentTarget as HTMLSelectElement;
+    const val = select.value;
+    const exportFormat: ExportFormat =
+      val === 'image/webp' || val === 'image/jpeg' ? val : 'image/png';
+    this.setState({
+      exportFormat,
+      statusMessage: `Export format set to ${FORMAT_LABELS[exportFormat]}.`,
+    });
+  };
+
   private getControlledSide(): ImageSide {
     if (this.state[this.state.activeSide]) return this.state.activeSide;
     return this.state.left ? 'left' : 'right';
+  }
+
+  private nudgeActivePane(panX: number, panY: number): void {
+    const side = this.getControlledSide();
+    this.getPinchZoom(side)?.panBy(panX, panY, true);
   }
 
   private onZoomIn = (): void => {
@@ -370,25 +632,79 @@ export default class App extends Component<Props, State> {
     this.setState({ error: undefined });
   };
 
-  private onExportPng = async (): Promise<void> => {
+  private onExport = async (): Promise<void> => {
     try {
-      const exportCanvas = renderSideBySideCanvas(this.state.left?.image, this.state.right?.image);
-      const blob = await canvasToPngBlob(exportCanvas);
+      const { layout, gap, exportFormat } = this.state;
+      const exportCanvas = renderCompositeCanvas(this.state.left?.image, this.state.right?.image, {
+        layout,
+        gap,
+      });
+      const blob = await exportCanvasToBlob(exportCanvas, exportFormat);
+      const filename = buildExportFilename(exportFormat, layout);
       const url = URL.createObjectURL(blob);
       try {
         const link = document.createElement('a');
         link.href = url;
-        link.download = 'side-by-side.png';
+        link.download = filename;
         document.body.appendChild(link);
         link.click();
         link.remove();
       } finally {
         URL.revokeObjectURL(url);
       }
-      this.setState({ error: undefined, statusMessage: 'Exported side-by-side PNG.' });
+      this.setState({
+        error: undefined,
+        statusMessage: `Exported ${filename} (${formatByteSize(blob.size)}).`,
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'Export failed.';
       this.setState({ error: message });
+    }
+  };
+
+  private onCopyToClipboard = async (): Promise<void> => {
+    try {
+      const clipboard = typeof navigator !== 'undefined' ? navigator.clipboard : undefined;
+      if (!clipboard || typeof clipboard.write !== 'function' || typeof ClipboardItem === 'undefined') {
+        this.setState({
+          error: 'Clipboard image copy is not supported in this browser. Use Export instead.',
+        });
+        return;
+      }
+
+      const { layout, gap, exportFormat } = this.state;
+      const exportCanvas = renderCompositeCanvas(this.state.left?.image, this.state.right?.image, {
+        layout,
+        gap,
+      });
+
+      let targetFormat: ExportFormat = exportFormat;
+      if (typeof ClipboardItem.supports === 'function' && !ClipboardItem.supports(targetFormat)) {
+        targetFormat = 'image/png';
+      }
+
+      const blob = await exportCanvasToBlob(exportCanvas, targetFormat);
+      const mimeType = blob.type || targetFormat;
+      await clipboard.write([new ClipboardItem({ [mimeType]: blob })]);
+
+      if (this.copyResetTimer !== undefined) {
+        window.clearTimeout(this.copyResetTimer);
+      }
+
+      this.setState({
+        error: undefined,
+        copiedToClipboard: true,
+        statusMessage: `Copied composite ${FORMAT_LABELS[targetFormat]} to clipboard.`,
+      });
+
+      this.copyResetTimer = window.setTimeout(() => {
+        if (!this.unmounted) {
+          this.setState({ copiedToClipboard: false });
+        }
+      }, 2000);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'Failed to copy image to clipboard.';
+      this.setState({ error: `Clipboard copy failed: ${message}` });
     }
   };
 
@@ -398,14 +714,17 @@ export default class App extends Component<Props, State> {
     const loaded = Boolean(paneData);
     const label = isLeft ? 'Left' : 'Right';
     const inputId = `file-input-${side}`;
+    const isActive = this.state.activeSide === side;
 
     const canvasWidth = paneData?.image.width ?? 300;
     const canvasHeight = paneData?.image.height ?? 200;
 
     return (
       <file-drop
-        class={style.pane}
+        class={`${style.pane} ${isActive ? style.paneActive : ''}`}
         accept="image/*"
+        data-side={side}
+        data-active={isActive ? 'true' : undefined}
         onfiledrop={isLeft ? this.onLeftFileDrop : this.onRightFileDrop}
         onfiledropinvalid={isLeft ? this.onLeftInvalidDrop : this.onRightInvalidDrop}
         onClick={isLeft ? this.onFocusLeft : this.onFocusRight}
@@ -413,7 +732,7 @@ export default class App extends Component<Props, State> {
         {!loaded && (
           <div class={style.emptyState}>
             <h2 class={style.paneHeading}>{label} image</h2>
-            <p class={style.hint}>Drop an image here, paste from clipboard, or choose a file.</p>
+            <p class={style.hint}>Drop 1 or 2 images anywhere, paste (Ctrl/Cmd+V), or choose a file.</p>
             <label class={style.fileLabel} for={inputId}>
               Select {label.toLowerCase()} image
             </label>
@@ -445,7 +764,7 @@ export default class App extends Component<Props, State> {
           class={`${style.viewport} ${loaded ? '' : style.viewportHidden}`}
           tabIndex={loaded ? 0 : -1}
           aria-hidden={loaded ? undefined : true}
-          aria-label={`${label} image comparison viewport. Drag or use arrow keys to pan, scroll or press plus and minus to zoom, zero to reset.`}
+          aria-label={`${label} image comparison viewport. Drag or use arrow keys to nudge 1px (Shift+Arrow 10px), scroll or press plus and minus to zoom, zero to reset, S to swap.`}
           onchange={isLeft ? this.onLeftPinchZoomChange : this.onRightPinchZoomChange}
           onFocus={isLeft ? this.onFocusLeft : this.onFocusRight}
         >
@@ -488,12 +807,28 @@ export default class App extends Component<Props, State> {
 
   render(_props: Props, state: State) {
     const hasAnyImage = Boolean(state.left || state.right);
+    const appClasses = [
+      style.app,
+      state.pageDragValid === true ? style.appDropValid : '',
+      state.pageDragValid === false ? style.appDropInvalid : '',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const sizeLabel = state.estimatingSize
+      ? 'Estimating…'
+      : state.estimatedBytes !== null
+        ? `~${formatByteSize(state.estimatedBytes)}`
+        : '';
 
     return (
       <Fragment>
-        <div class={style.app}>
+        <div class={appClasses}>
           <header class={style.toolbar}>
-            <h1 class={style.title}>Image Side by Side</h1>
+            <div class={style.brandGroup}>
+              <h1 class={style.title}>Image Side by Side</h1>
+              <span class={style.shortcutHint}>Arrows nudge · S swap · +/−/0 zoom</span>
+            </div>
             <div class={style.controls} role="toolbar" aria-label="Comparison controls">
               <button
                 type="button"
@@ -543,18 +878,69 @@ export default class App extends Component<Props, State> {
               <button
                 type="button"
                 class={style.button}
+                title="Swap left and right images (S)"
+                aria-keyshortcuts="S"
                 disabled={!hasAnyImage}
                 onClick={this.onSwapImages}
               >
                 Swap
               </button>
+
+              <span class={style.divider} aria-hidden="true" />
+
+              <select
+                class={style.select}
+                aria-label="Layout"
+                value={state.layout}
+                onChange={this.onLayoutChange}
+              >
+                <option value="side-by-side">Side by side</option>
+                <option value="stacked">Stacked</option>
+              </select>
+              <select
+                class={style.select}
+                aria-label="Pane gap"
+                value={String(state.gap)}
+                onChange={this.onGapChange}
+              >
+                <option value="0">0px gap</option>
+                <option value="4">4px gap</option>
+                <option value="16">16px gap</option>
+              </select>
+
+              <span class={style.divider} aria-hidden="true" />
+
+              <select
+                class={style.select}
+                aria-label="Export format"
+                value={state.exportFormat}
+                onChange={this.onExportFormatChange}
+              >
+                <option value="image/png">PNG</option>
+                <option value="image/webp">WebP</option>
+                <option value="image/jpeg">JPEG</option>
+              </select>
+              {hasAnyImage && sizeLabel && (
+                <span class={style.sizeBadge} aria-label="Estimated output size">
+                  {sizeLabel}
+                </span>
+              )}
+              <button
+                type="button"
+                class={style.button}
+                aria-label="Copy composite image to clipboard"
+                disabled={!hasAnyImage}
+                onClick={this.onCopyToClipboard}
+              >
+                {state.copiedToClipboard ? 'Copied!' : 'Copy'}
+              </button>
               <button
                 type="button"
                 class={`${style.button} ${style.primaryButton}`}
                 disabled={!hasAnyImage}
-                onClick={this.onExportPng}
+                onClick={this.onExport}
               >
-                Export PNG
+                {`Export ${FORMAT_LABELS[state.exportFormat]}`}
               </button>
             </div>
           </header>
@@ -568,7 +954,12 @@ export default class App extends Component<Props, State> {
             </div>
           )}
 
-          <main class={style.workspace} aria-label="Side-by-side image workspace">
+          <main
+            class={style.workspace}
+            data-layout={state.layout}
+            style={{ '--workspace-gap': `${state.gap}px` } as PreactJSX.CSSProperties}
+            aria-label="Side-by-side image workspace"
+          >
             {this.renderPane('left')}
             {this.renderPane('right')}
           </main>
