@@ -1,4 +1,4 @@
-FROM node:22-alpine
+FROM node:26-alpine
 
 # Set the default working directory
 WORKDIR /usr/src
